@@ -77,3 +77,12 @@ Data profiling identified missing values, inconsistent order statuses, negative 
 ## Project Outcome
 
 The project demonstrates data profiling, warehouse design, ETL development, SQL analysis, and business intelligence reporting.
+
+
+## Additional Documentation
+
+- [Warehouse Design and ERD](docs/warehouse_erd.md)
+- [Pipeline Execution Report](docs/pipeline_execution.md)
+- [Data Quality Report](docs/data_quality.md)
+- [Business Questions and SQL Analysis](docs/business_questions.md)
+

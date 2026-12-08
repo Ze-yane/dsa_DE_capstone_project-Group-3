@@ -1,11 +1,12 @@
+
 import os
 import psycopg2
+from psycopg2 import sql
 from decimal import Decimal
 from dotenv import load_dotenv
 
 
 # 1. LOAD DATABASE CREDENTIALS
-
 
 load_dotenv()
 
@@ -14,9 +15,7 @@ target_conn = None
 
 try:
 
-
     # 2. CONNECT TO BOTH DATABASES
-    
 
     source_conn = psycopg2.connect(
         host=os.getenv("SOURCE_HOST"),
@@ -40,9 +39,97 @@ try:
 
     print("Both databases connected successfully.")
 
-    
-    # 3. EXTRACT CUSTOMERS
-   
+    # 3. LOAD SEVEN ORIGINAL TABLES INTO STAGING
+
+    staging_tables = [
+        "customers",
+        "products",
+        "addresses",
+        "orders",
+        "order_items",
+        "payments",
+        "categories"
+    ]
+
+    print("\nLOADING STAGING TABLES")
+    print("----------------------")
+
+    for table in staging_tables:
+
+        # Get original column names and data types
+        src.execute("""
+            SELECT a.attname,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod)
+            FROM pg_attribute a
+            JOIN pg_class c ON a.attrelid = c.oid
+            JOIN pg_namespace n ON c.relnamespace = n.oid
+            WHERE n.nspname = 'shop'
+              AND c.relname = %s
+              AND a.attnum > 0
+              AND NOT a.attisdropped
+            ORDER BY a.attnum
+        """, (table,))
+
+        columns = src.fetchall()
+
+        if not columns:
+            raise Exception(f"Source table not found: {table}")
+
+        # Recreate staging table using source structure
+        dst.execute(
+            sql.SQL("DROP TABLE IF EXISTS {} CASCADE")
+            .format(sql.Identifier("staging", table))
+        )
+
+        column_definitions = sql.SQL(", ").join(
+            sql.SQL("{} {}").format(
+                sql.Identifier(column),
+                sql.SQL(data_type)
+            )
+            for column, data_type in columns
+        )
+
+        dst.execute(
+            sql.SQL("CREATE TABLE {} ({})").format(
+                sql.Identifier("staging", table),
+                column_definitions
+            )
+        )
+
+        # Extract source records
+        src.execute(
+            sql.SQL("SELECT * FROM shop.{}").format(
+                sql.Identifier(table)
+            )
+        )
+
+        rows = src.fetchall()
+
+        # Insert records into staging
+        if rows:
+
+            placeholders = sql.SQL(", ").join(
+                sql.Placeholder() for _ in columns
+            )
+
+            column_names = sql.SQL(", ").join(
+                sql.Identifier(column)
+                for column, _ in columns
+            )
+
+            insert_query = sql.SQL(
+                "INSERT INTO {} ({}) VALUES ({})"
+            ).format(
+                sql.Identifier("staging", table),
+                column_names,
+                placeholders
+            )
+
+            dst.executemany(insert_query, rows)
+
+        print(f"{table}: {len(rows)} rows loaded")
+
+    # 4. EXTRACT CUSTOMERS
 
     src.execute("""
         SELECT customer_id, first_name, last_name,
@@ -51,12 +138,9 @@ try:
     """)
 
     customers_data = src.fetchall()
+    print("\nCustomers extracted:", len(customers_data))
 
-    print("Customers extracted:", len(customers_data))
-
-  
-    # 4. EXTRACT PRODUCTS WITH CATEGORY NAMES
-   
+    # 5. EXTRACT PRODUCTS WITH CATEGORY NAMES
 
     src.execute("""
         SELECT p.product_id, p.product_name, p.sku,
@@ -68,12 +152,9 @@ try:
     """)
 
     products_data = src.fetchall()
-
     print("Products extracted:", len(products_data))
 
-    
-    # 5. EXTRACT ADDRESSES
- 
+    # 6. EXTRACT ADDRESSES
 
     src.execute("""
         SELECT address_id, customer_id, address_type,
@@ -83,12 +164,9 @@ try:
     """)
 
     addresses_data = src.fetchall()
-
     print("Addresses extracted:", len(addresses_data))
 
-    
-    # 6. EXTRACT ORDERS
- 
+    # 7. EXTRACT ORDERS
 
     src.execute("""
         SELECT order_id, status, order_date::date
@@ -96,12 +174,9 @@ try:
     """)
 
     orders_data = src.fetchall()
-
     print("Orders extracted:", len(orders_data))
 
-   
-    # 7. EXTRACT DISTINCT ORDER AND PAYMENT DATES
-
+    # 8. EXTRACT DISTINCT ORDER AND PAYMENT DATES
 
     src.execute("""
         SELECT order_date::date
@@ -131,9 +206,7 @@ try:
 
     print("Distinct dates extracted:", len(dates_data))
 
-    
-    # 8. EXTRACT SALES RECORDS
- 
+    # 9. EXTRACT SALES RECORDS
 
     src.execute("""
         SELECT o.order_id,
@@ -151,11 +224,9 @@ try:
     """)
 
     sales_source = src.fetchall()
-
     print("Sales records extracted:", len(sales_source))
 
-    # 9. EXTRACT PAYMENT RECORDS
-   
+    # 10. EXTRACT PAYMENT RECORDS
 
     src.execute("""
         SELECT payment_id, order_id, paid_at::date,
@@ -165,12 +236,9 @@ try:
     """)
 
     payments_source = src.fetchall()
-
     print("Payment records extracted:", len(payments_source))
 
-  
-    # 10. CLEAR PREVIOUS WAREHOUSE DATA
-    
+    # 11. CLEAR PREVIOUS WAREHOUSE DATA
 
     print("\nPreparing warehouse for loading...")
 
@@ -186,11 +254,8 @@ try:
         RESTART IDENTITY
     """)
 
-   
-    # 11. LOAD DIMENSION TABLES
-   
+    # 12. LOAD DIMENSION TABLES
 
-    # Load customers
     dst.executemany("""
         INSERT INTO dim_customer (
             customer_id, first_name, last_name,
@@ -199,7 +264,6 @@ try:
         VALUES (%s,%s,%s,%s,%s,%s,%s)
     """, customers_data)
 
-    # Load products
     dst.executemany("""
         INSERT INTO dim_product (
             product_id, product_name, sku,
@@ -209,7 +273,6 @@ try:
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
     """, products_data)
 
-    # Load addresses
     dst.executemany("""
         INSERT INTO dim_address (
             address_id, customer_id, address_type,
@@ -219,7 +282,6 @@ try:
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
     """, addresses_data)
 
-    # Load orders
     dst.executemany("""
         INSERT INTO dim_order (
             order_id, order_status, order_date
@@ -227,7 +289,6 @@ try:
         VALUES (%s,%s,%s)
     """, orders_data)
 
-    # Load dates
     dst.executemany("""
         INSERT INTO dim_date (
             date_key, full_date, day, month,
@@ -238,9 +299,7 @@ try:
 
     print("\nAll five dimension tables loaded.")
 
-    
-    # 12. GET GENERATED DIMENSION KEYS
-    
+    # 13. GET GENERATED DIMENSION KEYS
 
     dst.execute("""
         SELECT customer_id, customer_key
@@ -272,9 +331,7 @@ try:
     """)
     dates = dict(dst.fetchall())
 
-    
-    # 13. TRANSFORM SALES DATA
-   
+    # 14. TRANSFORM SALES DATA
 
     sales = []
 
@@ -289,7 +346,6 @@ try:
         if discount is None:
             discount = Decimal("0")
 
-        # Calculate sales after discount
         sales_amount = (
             Decimal(str(quantity))
             * Decimal(str(price))
@@ -315,9 +371,7 @@ try:
 
     print("Sales transformation completed.")
 
-   
-    # 14. TRANSFORM PAYMENT DATA
- 
+    # 15. TRANSFORM PAYMENT DATA
 
     payments = []
 
@@ -341,9 +395,7 @@ try:
 
     print("Payment transformation completed.")
 
- 
-    # 15. LOAD SALES FACT TABLE
-    
+    # 16. LOAD SALES FACT TABLE
 
     dst.executemany("""
         INSERT INTO fact_sales (
@@ -357,9 +409,7 @@ try:
 
     print("Sales fact table loaded:", len(sales))
 
-
-    # 16. LOAD PAYMENT FACT TABLE
-
+    # 17. LOAD PAYMENT FACT TABLE
 
     dst.executemany("""
         INSERT INTO fact_payments (
@@ -372,16 +422,27 @@ try:
 
     print("Payment fact table loaded:", len(payments))
 
-    # 17. COMMIT TRANSACTION
-    
+    # 18. COMMIT TRANSACTION
 
     target_conn.commit()
 
-    print("\nETL PROCESS COMPLETED SUCCESSFULLY!")
+    print("\nSTAGING AND WAREHOUSE ETL COMPLETED SUCCESSFULLY!")
 
-    
-    # 18. VALIDATE ALL SEVEN TABLES
-    
+    # 19. VALIDATE STAGING TABLES
+
+    print("\nSTAGING VALIDATION")
+    print("------------------")
+
+    for table in staging_tables:
+
+        dst.execute(
+            sql.SQL("SELECT COUNT(*) FROM {}")
+            .format(sql.Identifier("staging", table))
+        )
+
+        print(f"{table}: {dst.fetchone()[0]}")
+
+    # 20. VALIDATE WAREHOUSE TABLES
 
     warehouse_tables = [
         "dim_customer",
@@ -399,12 +460,11 @@ try:
     for table in warehouse_tables:
 
         dst.execute(
-            f"SELECT COUNT(*) FROM {table}"
+            sql.SQL("SELECT COUNT(*) FROM {}")
+            .format(sql.Identifier("public", table))
         )
 
-        count = dst.fetchone()[0]
-
-        print(f"{table}: {count}")
+        print(f"{table}: {dst.fetchone()[0]}")
 
 except Exception as error:
 

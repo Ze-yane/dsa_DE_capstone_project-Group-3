@@ -1,5 +1,15 @@
 # Online Retail Data Engineering Capstone Project
 
+## Project Update
+
+This repository contains the original project submission.
+
+The completed project has since been merged into the official fork of the starter repository to align with the required repository structure.
+
+**Updated project repository:** https://github.com/Ze-yane/dsa_DE_capstone_project
+
+Please use the updated repository link above to view the completed project and its files.
+
 ## Project Overview
 
 This project develops an end-to-end data engineering solution for an online retail business. It uses PostgreSQL, Python, SQL, and Power BI to transform raw retail data into a structured data warehouse and generate business insights.
